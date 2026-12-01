@@ -81,6 +81,11 @@ jobs:
           #     modules.builtin 会直接报 No rule to make target。
           #     update 分支同为 4.14.186 且三个面板齐全，更贴近出货源码。
 
+          # --- TEE：真机配置要 MICROTRUST_TEE_VERSION="400"，但 OSS 树只有 teei/300/。
+          #     teei/Makefile 直接 obj-y += $(VERSION)/，指 400 就报 No rule to make target。
+          #     退回 300（同一份开源驱动），不涉及导出符号 CRC。
+          sed -i 's|^CONFIG_MICROTRUST_TEE_VERSION=.*|CONFIG_MICROTRUST_TEE_VERSION="300"|' /tmp/stock.config
+
           # --- 编译器加固选项：shattered-clang 15 的 cc-option 探测 -fstack-protector-strong
           #     失败，导致 prepare-compiler-check 直接 exit 1。只影响代码生成，不影响
           #     genksyms 算出的符号 CRC，也不进 vermagic，关掉是安全的。
@@ -114,6 +119,10 @@ jobs:
           export ARCH=arm64
           export SUBARCH=arm64
           bash ../toolchains/shattered-Clang-15.sh setup
+          export PATH="$PWD/../shatteredClang15/bin:/usr/bin:$PATH"
+          echo "--- which clang ---"
+          which clang || true
+          clang --version | head -2
 
           echo "=== 阶段1: 写入手机配置 + 非交互补全 ==="
           mkdir -p out
@@ -133,8 +142,21 @@ jobs:
           grep -E "^CONFIG_LOCALVERSION|MODVERSIONS|KERNEL_GZIP|CUSTOM_KERNEL_LCM|CONFIG_PREEMPT" out/.config | head -8
           grep -E "TASK_DELAY_ACCT|BLK_WBT" out/.config | head -4
 
-          echo "=== 阶段2: 完整编译（ARCH 已导出，脚本内两次 make 均用 arm64）==="
-          bash ../toolchains/shattered-Clang-15.sh build || true
+          echo "=== 阶段2: 完整编译（自建 make，含 LLVM_IAS=1）==="
+          # 不能用 shattered-Clang-15.sh build：它内部第一次 make 不带 LLVM_IAS，
+          # clang 会去调用工具链目录里的 GNU as，报 "as: unrecognized option '-EL'"
+          # （scripts/mod/empty.o、vdso/gettimeofday.o 全挂）。
+          # 这里直接照抄它第二次 make 的全套参数，并补上 LLVM_IAS=1。
+          make -j$NJOBS O=out ARCH=arm64 SUBARCH=arm64 \
+            CROSS_COMPILE=aarch64-linux-gnu- \
+            CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
+            CROSS_COMPILE_COMPAT=arm-linux-gnueabi- \
+            CC=clang LD=ld.lld NM=llvm-nm AR=llvm-ar STRIP=llvm-strip \
+            OBJCOPY=llvm-objcopy OBJDUMP=llvm-objdump READELF=llvm-readelf \
+            LLVM_IAS=1 HOSTCC=clang HOSTCXX=clang++ HOSTLD=ld.lld HOSTAR=llvm-ar \
+            > build.log 2>&1 || echo "!! make 返回非 0（下面看日志）"
+          echo "--- build.log 尾部 ---"
+          tail -30 build.log 2>/dev/null || true
 
           echo "=== 阶段3: 产物检查 ==="
           ls -la out/arch/arm64/boot/ 2>/dev/null | head -25
@@ -144,11 +166,13 @@ jobs:
           done
           if [ -z "$FOUND" ]; then
             echo "!!! 没有内核产物，编译失败"
-            tail -80 ${CUR_TOOLCHAIN}.log 2>/dev/null || true
+            tail -80 build.log 2>/dev/null || true
             exit 1
           fi
           echo "=== vermagic 字符串（必须 4.14.186-perf-g9a0f140c29a5）==="
           strings "out/arch/arm64/boot/$FOUND" 2>/dev/null | grep -m3 "4\.14\.186" || true
+          echo "=== 符号 CRC 表（用来和真机 vendor 模块比对）==="
+          grep -m5 -E "module_layout|printk|kmalloc_caches" out/Module.symvers 2>/dev/null || echo "(Module.symvers 缺失)"
 
       - name: verify outputs
         if: always()
@@ -173,7 +197,8 @@ jobs:
             kernel/out/arch/arm64/boot/Image.gz
             kernel/out/arch/arm64/boot/dts/mediatek/mt6768.dtb
             kernel/out/.config
+            kernel/out/Module.symvers
             kernel/out/include/config/kernel.release
-            kernel/shattered-Clang-15.log
+            kernel/build.log
           if-no-files-found: warn
           retention-days: 7
