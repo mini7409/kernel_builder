@@ -75,7 +75,13 @@ jobs:
             printf '%s\n' "${{ inputs.EXTRA_DEFCONFIG }}" >> /tmp/stock.config
           fi
 
+          # MTK 官方构建时该 choice 被隐藏，OSS 源码里可见 -> 补上，避免 silentoldconfig 交互
+          echo 'CONFIG_KERNEL_GZIP=y' >> /tmp/stock.config
+          # 统一交叉编译前缀（.config 里是 android 版，实际用 gnu 版 binutils）
+          sed -i 's|^CONFIG_CROSS_COMPILE=.*|CONFIG_CROSS_COMPILE="aarch64-linux-gnu-"|' /tmp/stock.config
+
           cp /tmp/stock.config arch/arm64/configs/selene_stock_defconfig
+          cp /tmp/stock.config ../stock_config_raw.txt
           echo ">>> 关键项确认:"
           grep -E "^CONFIG_LOCALVERSION|LOCALVERSION_AUTO|CUSTOM_KERNEL_LCM|MODVERSIONS|TASK_DELAY_ACCT|BLK_WBT=" \
             arch/arm64/configs/selene_stock_defconfig | head -12
@@ -93,8 +99,33 @@ jobs:
           export NJOBS=$(nproc --all)
           export CUR_TOOLCHAIN=shattered-Clang-15
           bash ../toolchains/shattered-Clang-15.sh setup
-          bash ../toolchains/shattered-Clang-15.sh build selene_stock_defconfig
 
+          echo "=== 阶段1: 生成 .config （非交互）==="
+          make -j$NJOBS O=out ARCH=arm64 CC=clang LD=ld.lld selene_stock_defconfig
+          make -j$NJOBS O=out ARCH=arm64 CC=clang LD=ld.lld olddefconfig
+
+          echo "=== 阶段1b: 与原始手机配置的差异 ==="
+          diff <(sort /tmp/stock.config) <(sort out/.config) | head -60 || true
+
+          echo "=== 关键项最终值 ==="
+          grep -E "^CONFIG_LOCALVERSION|MODVERSIONS|KERNEL_GZIP|TASK_DELAY_ACCT|CUSTOM_KERNEL_LCM|BLK_WBT=" out/.config | head -10
+
+          echo "=== 阶段2: 完整编译 ==="
+          bash ../toolchains/shattered-Clang-15.sh build || true
+
+          echo "=== 阶段3: 产物检查 ==="
+          ls -la out/arch/arm64/boot/ 2>/dev/null | head -25
+          FOUND=""
+          for f in out/arch/arm64/boot/Image.gz-dtb out/arch/arm64/boot/Image.gz out/arch/arm64/boot/Image; do
+            if [ -f "$f" ]; then echo "产物: $f ($(stat -c%s "$f") bytes)"; FOUND="$f"; fi
+          done
+          if [ -z "$FOUND" ]; then
+            echo "!!! 没有内核产物，编译失败"
+            tail -60 shattered-Clang-15.log 2>/dev/null || true
+            exit 1
+          fi
+          echo "=== vermagic 字符串 ==="
+          strings "out/arch/arm64/boot/$FOUND" 2>/dev/null | grep -m3 "4\.14\.186" || true
       - name: verify outputs
         if: always()
         run: |
