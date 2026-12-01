@@ -198,18 +198,23 @@ jobs:
           # memcpy.S 上会报 "memcpy changed binding to STB_GLOBAL"。
           # Makefile 里那行已删，但树里别处仍有，包装器兜底最稳。
           printf '%s\n' '#!/bin/bash' 'args=()' 'for a in "$@"; do' \
-            '  case "$a" in' '    -Werror|-Werror=*|-no-integrated-as) ;;' '    *) args+=("$a") ;;' \
+            '  case "$a" in' '    -Werror|-Werror=*|*no-integrated-as*|-save-temps*|--save-temps) ;;' '    *) args+=("$a") ;;' \
             '  esac' 'done' 'exec clang "${args[@]}"' > /usr/local/bin/clang-nw
           printf '%s\n' '#!/bin/bash' 'args=()' 'for a in "$@"; do' \
-            '  case "$a" in' '    -Werror|-Werror=*|-no-integrated-as) ;;' '    *) args+=("$a") ;;' \
+            '  case "$a" in' '    -Werror|-Werror=*|*no-integrated-as*|-save-temps*|--save-temps) ;;' '    *) args+=("$a") ;;' \
             '  esac' 'done' 'exec clang++ "${args[@]}"' > /usr/local/bin/clangxx-nw
           chmod +x /usr/local/bin/clang-nw /usr/local/bin/clangxx-nw
           echo "--- 包装器自检: $(clang-nw --version | head -1) ---"
 
           MFLAGS="O=out ARCH=arm64 SUBARCH=arm64 CROSS_COMPILE=aarch64-linux-android- CROSS_COMPILE_ARM32=arm-linux-androideabi- CROSS_COMPILE_COMPAT=arm-linux-androideabi- CLANG_TRIPLE=aarch64-linux-gnu- CC=/usr/local/bin/clang-nw LD=ld.lld NM=llvm-nm AR=llvm-ar STRIP=llvm-strip OBJCOPY=llvm-objcopy OBJDUMP=llvm-objdump READELF=llvm-readelf LLVM_IAS=1 HOSTCC=/usr/local/bin/clang-nw HOSTCXX=/usr/local/bin/clangxx-nw HOSTLD=ld.lld HOSTAR=llvm-ar"
 
-          echo "=== 单文件调试: arch/arm64/lib/memcpy.o（V=1 打印真实命令行）==="
-          make V=1 -j1 $MFLAGS arch/arm64/lib/memcpy.o 2>&1 | grep -iE "clang|error|STB_" | tail -14 || true
+          echo "=== 单文件调试: arch/arm64/lib/memcpy.o（V=1 打印完整命令行）==="
+          PROBE=$(make V=1 -j1 $MFLAGS arch/arm64/lib/memcpy.o 2>&1 || true)
+          echo "$PROBE" | head -2 | fold -w 150
+          echo "--- 命中的可疑标志 ---"
+          echo "$PROBE" | tr ' ' '\n' | grep -E 'integrated|save-temps|^-x$|assembler' | sort -u | head
+          echo "--- 结尾错误 ---"
+          echo "$PROBE" | tail -5
 
           make -j$NJOBS $MFLAGS > build.log 2>&1 || echo "!! make 返回非 0（下面看日志）"
           echo "=== 错误汇总（grep build.log）==="
