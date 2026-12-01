@@ -73,12 +73,24 @@ jobs:
           echo 'CONFIG_LOCALVERSION="${{ inputs.LOCALVERSION }}"' >> /tmp/stock.config
           echo '# CONFIG_LOCALVERSION_AUTO is not set' >> /tmp/stock.config
 
+          # --- 面板：手机配置点名 3 个 LCM，但第 3 个 dsi_panel_k19a_36_03_0c_dsc_vdo
+          #     小米未开源（OSS 树 drivers/misc/mediatek/lcm/ 下无此目录），只能用现有两个。
+          #     不是 ABI 问题，只是少一个内置驱动。
+          sed -i 's|^CONFIG_CUSTOM_KERNEL_LCM=.*|CONFIG_CUSTOM_KERNEL_LCM="dsi_panel_k19a_36_02_0a_dsc_vdo dsi_panel_k19a_43_02_0b_dsc_vdo"|' /tmp/stock.config
+
+          # --- 编译器加固选项：shattered-clang 15 的 cc-option 探测 -fstack-protector-strong
+          #     失败，导致 prepare-compiler-check 直接 exit 1。只影响代码生成，不影响
+          #     genksyms 算出的符号 CRC，也不进 vermagic，关掉是安全的。
+          sed -i '/^CONFIG_CC_STACKPROTECTOR/d' /tmp/stock.config
+          echo '# CONFIG_CC_STACKPROTECTOR is not set' >> /tmp/stock.config
+
           if [ -n "${{ inputs.EXTRA_DEFCONFIG }}" ]; then
             printf '%s\n' "${{ inputs.EXTRA_DEFCONFIG }}" >> /tmp/stock.config
           fi
 
           echo ">>> 注入后的关键项:"
           grep -E "^CONFIG_LOCALVERSION|LOCALVERSION_AUTO" /tmp/stock.config
+          grep -E "^CONFIG_CUSTOM_KERNEL_LCM|CC_STACKPROTECTOR" /tmp/stock.config
           grep -cE "^CONFIG_" /tmp/stock.config || true
 
       - name: integrate KernelSU-Next
