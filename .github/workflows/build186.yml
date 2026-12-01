@@ -93,6 +93,19 @@ jobs:
           sed -i '/^CONFIG_CC_STACKPROTECTOR/d' /tmp/stock.config
           echo '# CONFIG_CC_STACKPROTECTOR is not set' >> /tmp/stock.config
 
+          # --- AES 硬件加速：aes-modes.S:300 用 ldr q8, =0x30000000200000001（65 位字面量），
+          #     GNU as 会自动扩成 16 字节常量池，clang 内置汇编器只接受 ≤64 位，
+          #     报 "literal value out of range for directive"。属于加速器驱动，
+          #     关掉后 crypto API 回退通用 C 实现，不影响开机与任何导出符号 CRC。
+          for k in CONFIG_CRYPTO_AES_ARM64_CE CONFIG_CRYPTO_AES_ARM64_CE_BLK \
+                   CONFIG_CRYPTO_AES_ARM64_CE_CCM CONFIG_CRYPTO_AES_ARM64_CE_GCM \
+                   CONFIG_CRYPTO_AES_ARM64_CE_CTR CONFIG_CRYPTO_AES_ARM64_CE_XTS; do
+            sed -i "/^$k=/d" /tmp/stock.config
+            sed -i "/^# $k is not set/d" /tmp/stock.config
+            echo "# $k is not set" >> /tmp/stock.config
+          done
+          grep -cE "^CONFIG_CRYPTO_AES" /tmp/stock.config || true
+
           if [ -n "${{ inputs.EXTRA_DEFCONFIG }}" ]; then
             printf '%s\n' "${{ inputs.EXTRA_DEFCONFIG }}" >> /tmp/stock.config
           fi
