@@ -171,6 +171,19 @@ jobs:
           echo "--- vdso 待修正行数: $(grep -c 'clock_gettime_return, shift' $V || echo 0) ---"
           sed -i 's/clock_gettime_return, shift=/clock_gettime_return shift=/g' $V
           grep -n "clock_gettime_return" $V | head -8
+
+          # AES 汇编兼容：aes-modes.S:300 写的是 ldr q8, =0x30000000200000001
+          # （65 位字面量）。GNU as 会拆成两个 .quad 放进常量池，clang 内置汇编器
+          # 直接把整个值塞进一条 .quad -> "literal value out of range for directive"。
+          # 该常量语义是 v8.4s = {1,2,3,0}，用 movi/mov/ins 逐 lane 构造等价。
+          # 函数 aes_ctr_encrypt 只用到 x0/x1/x2/w3/w4/w5/w6/x7/x8，w9 空闲。
+          A=arch/arm64/crypto/aes-modes.S
+          echo "--- AES 待修正行数: $(grep -c 'q8, =0x30000000200000001' $A || echo 0) ---"
+          python3 -c 'import io; p="arch/arm64/crypto/aes-modes.S"; L=io.open(p).read().split("\n"); hit=[i for i,l in enumerate(L) if "q8, =0x30000000200000001" in l]; assert len(hit)==1, hit; i=hit[0]; L[i:i+1]=["\tmovi\tv8.4s, #0","\tmov\tw9, #1","\tins\tv8.s[0], w9","\tmov\tw9, #2","\tins\tv8.s[1], w9","\tmov\tw9, #3","\tins\tv8.s[2], w9"]; io.open(p,"w",newline="\n").write("\n".join(L))'
+          echo "--- 修正后该位置 ---"
+          grep -n -A8 'movi.*v8.4s, #0' $A | head -12
+          echo "--- 残留 65 位字面量: $(grep -c 'q8, =0x30000000200000001' $A || echo 0) ---"
+
           make -j$NJOBS O=out ARCH=arm64 SUBARCH=arm64 \
             CROSS_COMPILE=aarch64-linux-gnu- \
             CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
