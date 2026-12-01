@@ -150,6 +150,14 @@ jobs:
           sed -i '/^CLANG_FLAGS[[:space:]]*+= -no-integrated-as/d' Makefile
           echo "--- 确认已删除 ---"
           grep -n "no-integrated-as" Makefile || echo "(已无 -no-integrated-as)"
+
+          # vdso 汇编兼容：MTK 版 gettimeofday.S 里写的是 "clock_gettime_return, shift=1"
+          # （宏名后跟逗号）。GNU as 会把逗号前的空参数忽略，clang 内置汇编器不行，
+          # 报 "too many positional arguments"。去掉那个逗号即可。
+          V=arch/arm64/kernel/vdso/gettimeofday.S
+          echo "--- vdso 待修正行数: $(grep -c 'clock_gettime_return, shift' $V || echo 0) ---"
+          sed -i 's/clock_gettime_return, shift=/clock_gettime_return shift=/g' $V
+          grep -n "clock_gettime_return" $V | head -8
           make -j$NJOBS O=out ARCH=arm64 SUBARCH=arm64 \
             CROSS_COMPILE=aarch64-linux-gnu- \
             CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
