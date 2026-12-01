@@ -158,8 +158,10 @@ jobs:
             OBJCOPY=llvm-objcopy OBJDUMP=llvm-objdump READELF=llvm-readelf \
             LLVM_IAS=1 HOSTCC=clang HOSTCXX=clang++ HOSTLD=ld.lld HOSTAR=llvm-ar \
             > build.log 2>&1 || echo "!! make 返回非 0（下面看日志）"
-          echo "--- build.log 尾部 ---"
-          tail -30 build.log 2>/dev/null || true
+          echo "=== 错误汇总（grep build.log）==="
+          grep -n -iE "error:|Error [0-9]|No rule to make target|undefined reference|fatal error|Permission denied" build.log | head -40 || echo "(grep 无命中)"
+          echo "=== build.log 最后 60 行 ==="
+          tail -60 build.log 2>/dev/null || true
 
           echo "=== 阶段3: 产物检查 ==="
           ls -la out/arch/arm64/boot/ 2>/dev/null | head -25
@@ -189,6 +191,10 @@ jobs:
           cat out/include/config/kernel.release 2>/dev/null || echo "(缺失)"
           echo "=== .config 生效值 ==="
           grep -E "^CONFIG_LOCALVERSION" out/.config 2>/dev/null | head -3
+          echo "=== out/ 体积与关键文件 ==="
+          du -sh out 2>/dev/null || true
+          ls -la out/.config out/Module.symvers out/include/config/kernel.release build.log 2>/dev/null || true
+          ls -la out/arch/arm64/boot/ 2>/dev/null | head -10 || true
 
       - name: upload artifacts
         uses: actions/upload-artifact@v4
