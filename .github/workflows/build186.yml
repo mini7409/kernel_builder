@@ -5,7 +5,10 @@ run-name: "selene186 ${{ inputs.KSU_MODE }} #${{ github.run_number }}"
 # 目标：编出 vermagic 与 CONFIG_MODVERSIONS 符号 CRC 都跟官方一致的内核
 # 关键1：不使用 OSS defconfig（它有 4 处与真机配置不同，会改结构体布局导致 CRC 全变）
 #        改用手机 /proc/config.gz 的完整 .config 复刻（stock_config.gz）
-# 关键2：ARCH 必须 export 到环境，否则 toolchains/shattered-Clang-15.sh 内部
+# 关键2：必须用 selene-r-oss-update 分支。老 selene-r-oss 缺第 3 个面板驱动
+#        dsi_panel_k19a_36_03_0c_dsc_vdo（真机配置点名要它），会直接编不过；
+#        两个分支都是 4.14.186，update 更贴近出货源码。
+# 关键3：ARCH 必须 export 到环境，否则 toolchains/shattered-Clang-15.sh 内部
 #        第二次 make（未写 ARCH）会退回 uname -m = x86_64，用 arch/x86/Kconfig
 #        去解析 arm64 的 .config，满屏 NEW 符号 -> check_stdin() 非 tty -> aborted
 
@@ -28,7 +31,7 @@ on:
 env:
   TZ: Asia/Shanghai
   KREPO: https://github.com/MiCode/Xiaomi_Kernel_OpenSource
-  KBRANCH: selene-r-oss
+  KBRANCH: selene-r-oss-update
 
 jobs:
   build:
@@ -73,10 +76,10 @@ jobs:
           echo 'CONFIG_LOCALVERSION="${{ inputs.LOCALVERSION }}"' >> /tmp/stock.config
           echo '# CONFIG_LOCALVERSION_AUTO is not set' >> /tmp/stock.config
 
-          # --- 面板：手机配置点名 3 个 LCM，但第 3 个 dsi_panel_k19a_36_03_0c_dsc_vdo
-          #     小米未开源（OSS 树 drivers/misc/mediatek/lcm/ 下无此目录），只能用现有两个。
-          #     不是 ABI 问题，只是少一个内置驱动。
-          sed -i 's|^CONFIG_CUSTOM_KERNEL_LCM=.*|CONFIG_CUSTOM_KERNEL_LCM="dsi_panel_k19a_36_02_0a_dsc_vdo dsi_panel_k19a_43_02_0b_dsc_vdo"|' /tmp/stock.config
+          # --- 面板：手机配置点名 3 个 LCM。注意必须用 selene-r-oss-update 分支：
+          #     老的 selene-r-oss 只有 2 个面板，缺 dsi_panel_k19a_36_03_0c_dsc_vdo，
+          #     modules.builtin 会直接报 No rule to make target。
+          #     update 分支同为 4.14.186 且三个面板齐全，更贴近出货源码。
 
           # --- 编译器加固选项：shattered-clang 15 的 cc-option 探测 -fstack-protector-strong
           #     失败，导致 prepare-compiler-check 直接 exit 1。只影响代码生成，不影响
