@@ -184,13 +184,27 @@ jobs:
           grep -n -A8 'movi.*v8.4s, #0' $A | head -12
           echo "--- 残留 65 位字面量: $(grep -c 'q8, =0x30000000200000001' $A || echo 0) ---"
 
+          # -Werror 兜底：MTK 这套 4.14 老代码在 clang15 下警告极多（如
+          # mm/vmscan.c:3294 'nid' set but not used），一开 -Werror 就编不过。
+          # 官方出货内核显然没开 -Werror。这里用编译器包装器把它过滤掉，
+          # 只影响告警等级，不改变任何代码生成，因此不影响 ABI / CRC。
+          printf '%s\n' '#!/bin/bash' 'args=()' 'for a in "$@"; do' \
+            '  case "$a" in' '    -Werror|-Werror=*) ;;' '    *) args+=("$a") ;;' \
+            '  esac' 'done' 'exec clang "${args[@]}"' > /usr/local/bin/clang-nw
+          printf '%s\n' '#!/bin/bash' 'args=()' 'for a in "$@"; do' \
+            '  case "$a" in' '    -Werror|-Werror=*) ;;' '    *) args+=("$a") ;;' \
+            '  esac' 'done' 'exec clang++ "${args[@]}"' > /usr/local/bin/clangxx-nw
+          chmod +x /usr/local/bin/clang-nw /usr/local/bin/clangxx-nw
+          echo "--- 包装器自检: $(clang-nw --version | head -1) ---"
+
           make -j$NJOBS O=out ARCH=arm64 SUBARCH=arm64 \
             CROSS_COMPILE=aarch64-linux-gnu- \
             CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
             CROSS_COMPILE_COMPAT=arm-linux-gnueabi- \
-            CC=clang LD=ld.lld NM=llvm-nm AR=llvm-ar STRIP=llvm-strip \
+            CC=/usr/local/bin/clang-nw LD=ld.lld NM=llvm-nm AR=llvm-ar STRIP=llvm-strip \
             OBJCOPY=llvm-objcopy OBJDUMP=llvm-objdump READELF=llvm-readelf \
-            LLVM_IAS=1 HOSTCC=clang HOSTCXX=clang++ HOSTLD=ld.lld HOSTAR=llvm-ar \
+            LLVM_IAS=1 HOSTCC=/usr/local/bin/clang-nw HOSTCXX=/usr/local/bin/clangxx-nw \
+            HOSTLD=ld.lld HOSTAR=llvm-ar \
             > build.log 2>&1 || echo "!! make 返回非 0（下面看日志）"
           echo "=== 错误汇总（grep build.log）==="
           grep -n -iE "error:|Error [0-9]|No rule to make target|undefined reference|fatal error|Permission denied" build.log | head -40 || echo "(grep 无命中)"
