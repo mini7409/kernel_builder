@@ -100,15 +100,19 @@ jobs:
           export CUR_TOOLCHAIN=shattered-Clang-15
           bash ../toolchains/shattered-Clang-15.sh setup
 
-          echo "=== 阶段1: 生成 .config （非交互）==="
-          make -j$NJOBS O=out ARCH=arm64 CC=clang LD=ld.lld selene_stock_defconfig
-          make -j$NJOBS O=out ARCH=arm64 CC=clang LD=ld.lld olddefconfig
+          echo "=== 阶段1: 直接写入手机配置，用默认值非交互补全 ==="
+          # 不用 make <defconfig>：--defconfig 只读一遍，HAVE_KERNEL_* 这类被 select 的
+          # 符号第一遍还没生效，KERNEL_GZIP 会被丢掉；随后 silentoldconfig 又把它当 NEW 弹交互。
+          # 改为直接放 .config + oldconfig 喂空行（空行=取默认），永不阻塞。
+          mkdir -p out
+          cp /tmp/stock.config out/.config
+          yes "" | make -j$NJOBS O=out ARCH=arm64 CC=clang LD=ld.lld oldconfig
 
           echo "=== 阶段1b: 与原始手机配置的差异 ==="
-          diff <(sort /tmp/stock.config) <(sort out/.config) | head -60 || true
+          diff <(sort /tmp/stock.config) <(sort out/.config) | head -70 || true
 
           echo "=== 关键项最终值 ==="
-          grep -E "^CONFIG_LOCALVERSION|MODVERSIONS|KERNEL_GZIP|TASK_DELAY_ACCT|CUSTOM_KERNEL_LCM|BLK_WBT=" out/.config | head -10
+          grep -E "^CONFIG_LOCALVERSION|MODVERSIONS|KERNEL_GZIP|TASK_DELAY_ACCT|CUSTOM_KERNEL_LCM|BLK_WBT=|PREEMPT=" out/.config | head -12
 
           echo "=== 阶段2: 完整编译 ==="
           bash ../toolchains/shattered-Clang-15.sh build || true
