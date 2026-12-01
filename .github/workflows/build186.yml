@@ -47,7 +47,8 @@ jobs:
           dnf group install development-tools -y || true
           dnf install llvm lld bc bison ca-certificates curl flex glibc-devel \
             binutils-devel openssl openssl-devel python3 zstd clang \
-            gcc-arm-linux-gnu dtc libxml2 libarchive perl wget xz \
+            gcc-arm-linux-gnu gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu \
+            dtc libxml2 libarchive perl wget xz \
             which rsync patch elfutils-libelf-devel -y || true
           ln -sf /usr/bin/python3 /usr/bin/python
           git config --global user.name "builder"
@@ -142,11 +143,13 @@ jobs:
           grep -E "^CONFIG_LOCALVERSION|MODVERSIONS|KERNEL_GZIP|CUSTOM_KERNEL_LCM|CONFIG_PREEMPT" out/.config | head -8
           grep -E "TASK_DELAY_ACCT|BLK_WBT" out/.config | head -4
 
-          echo "=== 阶段2: 完整编译（自建 make，含 LLVM_IAS=1）==="
-          # 不能用 shattered-Clang-15.sh build：它内部第一次 make 不带 LLVM_IAS，
-          # clang 会去调用工具链目录里的 GNU as，报 "as: unrecognized option '-EL'"
-          # （scripts/mod/empty.o、vdso/gettimeofday.o 全挂）。
-          # 这里直接照抄它第二次 make 的全套参数，并补上 LLVM_IAS=1。
+          echo "=== 阶段2: 完整编译（自建 make）==="
+          # 4.14 的 Makefile:497 写死 CLANG_FLAGS += -no-integrated-as，那时还没有
+          # LLVM_IAS 开关，所以 clang 必定调用外部 as；而工具链里的 GNU as 不认 -EL，
+          # scripts/mod/empty.o、vdso/gettimeofday.o 全挂。删掉这行让 clang 用内置汇编器。
+          sed -i '/^CLANG_FLAGS[[:space:]]*+= -no-integrated-as/d' Makefile
+          echo "--- 确认已删除 ---"
+          grep -n "no-integrated-as" Makefile || echo "(已无 -no-integrated-as)"
           make -j$NJOBS O=out ARCH=arm64 SUBARCH=arm64 \
             CROSS_COMPILE=aarch64-linux-gnu- \
             CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
