@@ -126,14 +126,19 @@ jobs:
         run: |
           cd kernel
           export NJOBS=$(nproc --all)
-          export CUR_TOOLCHAIN=shattered-Clang-15
+          export CUR_TOOLCHAIN=AOSP-Clang-14
           # ARCH/SUBARCH 必须导出：toolchain 脚本内部第二次 make 没有写 ARCH，
           # 缺省会退回 uname -m = x86_64，用 arch/x86/Kconfig 解析 arm64 配置，
           # 结果满屏 NEW 符号 -> check_stdin() 判定非 tty -> "aborted!" 退出。
           export ARCH=arm64
           export SUBARCH=arm64
-          bash ../toolchains/shattered-Clang-15.sh setup
-          export PATH="$PWD/../shatteredClang15/bin:/usr/bin:$PATH"
+          # 换成 AOSP Clang 14（clang-r450784d）：MIUI14/Android13 这一代 mt6768
+          # 内核就是用它编的。之前用 shattered-Clang-15 一路踩坑（IAS 不认 vdso 宏
+          # 逗号、65 位字面量、-Wint-conversion 变硬错误、memcpy 符号绑定报错），
+          # 本质是编译器太新，逐个打补丁不如换回同代工具链。
+          bash ../toolchains/$CUR_TOOLCHAIN.sh setup
+          export PATH="$PWD/../aosp_clang14/bin:$PWD/../aosp_gcc64_49/bin:$PWD/../aosp_gcc_49/bin:/usr/bin:$PATH"
+          export LD_LIBRARY_PATH="$PWD/../aosp_clang14/lib64:$LD_LIBRARY_PATH"
           echo "--- which clang ---"
           which clang || true
           clang --version | head -2
@@ -198,9 +203,10 @@ jobs:
           echo "--- 包装器自检: $(clang-nw --version | head -1) ---"
 
           make -j$NJOBS O=out ARCH=arm64 SUBARCH=arm64 \
-            CROSS_COMPILE=aarch64-linux-gnu- \
-            CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
-            CROSS_COMPILE_COMPAT=arm-linux-gnueabi- \
+            CROSS_COMPILE=aarch64-linux-android- \
+            CROSS_COMPILE_ARM32=arm-linux-androideabi- \
+            CROSS_COMPILE_COMPAT=arm-linux-androideabi- \
+            CLANG_TRIPLE=aarch64-linux-gnu- \
             CC=/usr/local/bin/clang-nw LD=ld.lld NM=llvm-nm AR=llvm-ar STRIP=llvm-strip \
             OBJCOPY=llvm-objcopy OBJDUMP=llvm-objdump READELF=llvm-readelf \
             LLVM_IAS=1 HOSTCC=/usr/local/bin/clang-nw HOSTCXX=/usr/local/bin/clangxx-nw \
