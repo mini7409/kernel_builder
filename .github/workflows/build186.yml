@@ -143,6 +143,10 @@ jobs:
             | xargs -0 -r sed -i -E '/^<<<<<<< |^>>>>>>> /d'
           echo "残留: $(grep -rlE '^(<<<<<<<|>>>>>>>)' --exclude-dir=.git --include='*.c' --include='*.h' --include='*.S' --include='Makefile' --include='Kconfig' . 2>/dev/null | wc -l) 个文件"
 
+          # mtk-vcu/Makefile 把 mtk_vcodec_mem.o 编了两遍：一次合进 mtk-vcu.o，
+          # 一次又单独列在 obj-y。GNU ld 容忍，ld.lld 报 duplicate symbol。
+          python3 -c 'p="drivers/media/platform/mtk-vcu/Makefile"; s=open(p).read(); old="obj-$(CONFIG_VIDEO_MEDIATEK_VCU) += mtk-vcu.o mtk_vcodec_mem.o"; assert old in s, "anchor missing"; open(p,"w").write(s.replace(old,"obj-$(CONFIG_VIDEO_MEDIATEK_VCU) += mtk-vcu.o")); print("vcu Makefile fixed")'
+
           # .scmversion 空文件会让 scripts/setlocalversion 跳过 git-dirty 的 "+"，
           # 否则 kernel.release 会变成 4.14.186-...+，vermagic 与官方模块不一致。
           touch .scmversion
