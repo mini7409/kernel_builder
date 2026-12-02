@@ -87,11 +87,10 @@ jobs:
           #     退回 300（同一份开源驱动），不涉及导出符号 CRC。
           sed -i 's|^CONFIG_MICROTRUST_TEE_VERSION=.*|CONFIG_MICROTRUST_TEE_VERSION="300"|' /tmp/stock.config
 
-          # --- 编译器加固选项：shattered-clang 15 的 cc-option 探测 -fstack-protector-strong
-          #     失败，导致 prepare-compiler-check 直接 exit 1。只影响代码生成，不影响
-          #     genksyms 算出的符号 CRC，也不进 vermagic，关掉是安全的。
-          sed -i '/^CONFIG_CC_STACKPROTECTOR/d' /tmp/stock.config
-          echo '# CONFIG_CC_STACKPROTECTOR is not set' >> /tmp/stock.config
+          # --- 栈保护：真机配置本来就是 CONFIG_CC_STACKPROTECTOR_STRONG=y。
+          #     之前关它只是为了迁就 shattered-Clang-15 的 cc-option 探测失败；
+          #     现在用同代 AOSP-Clang-14，保持原配置。关掉反而会让指纹驱动
+          #     引用的 __stack_chk_guard/__stack_chk_fail 在链接时Undefined。
 
           # --- AES 硬件加速：aes-modes.S:300 用 ldr q8, =0x30000000200000001（65 位字面量），
           #     GNU as 会自动扩成 16 字节常量池，clang 内置汇编器只接受 ≤64 位，
@@ -146,6 +145,25 @@ jobs:
           # mtk-vcu/Makefile 把 mtk_vcodec_mem.o 编了两遍：一次合进 mtk-vcu.o，
           # 一次又单独列在 obj-y。GNU ld 容忍，ld.lld 报 duplicate symbol。
           python3 -c 'p="drivers/media/platform/mtk-vcu/Makefile"; s=open(p).read(); old="obj-$(CONFIG_VIDEO_MEDIATEK_VCU) += mtk-vcu.o mtk_vcodec_mem.o"; assert old in s, "anchor missing"; open(p,"w").write(s.replace(old,"obj-$(CONFIG_VIDEO_MEDIATEK_VCU) += mtk-vcu.o")); print("vcu Makefile fixed")'
+
+          # 4.14 的 lib/string.c 没有 stpcpy，但 MTK 的 tty/flashlight/configfs
+          # 等驱动直接调用它。Clang 不把它内联成 strcpy，链接就报 undefined。
+          # 补一个等价实现（返回目标串末尾），保持符号 ABI 与调用方一致。
+          if ! grep -q '^char \*stpcpy(char \*dest' lib/string.c; then
+            cat >> lib/string.c <<'EOF'
+
+/* 4.14 compat: MTK drivers call stpcpy(), which this tree did not implement. */
+char *stpcpy(char *dest, const char *src);
+char *stpcpy(char *dest, const char *src)
+{
+	while ((*dest++ = *src++) != '\0')
+		;
+	return dest - 1;
+}
+EXPORT_SYMBOL(stpcpy);
+EOF
+          fi
+          grep -n -A6 '^char \*stpcpy' lib/string.c
 
           # .scmversion 空文件会让 scripts/setlocalversion 跳过 git-dirty 的 "+"，
           # 否则 kernel.release 会变成 4.14.186-...+，vermagic 与官方模块不一致。
