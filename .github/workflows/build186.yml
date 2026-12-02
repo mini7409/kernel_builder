@@ -152,6 +152,11 @@ jobs:
           python3 -c 'p="lib/string.c"; s=open(p).read(); add="\n/* 4.14 compat: MTK drivers call stpcpy(). */\nchar *stpcpy(char *dest, const char *src);\nchar *stpcpy(char *dest, const char *src)\n{\n\twhile ((*dest++ = *src++) != 0)\n\t\t;\n\treturn dest - 1;\n}\nEXPORT_SYMBOL(stpcpy);\n"; assert "char *stpcpy(char *dest, const char *src)" not in s; open(p,"w").write(s+add); print("stpcpy compat added")'
           grep -n -A6 '^char \*stpcpy' lib/string.c
 
+          # 我们重编内核后 genksyms 算出的符号 CRC 与 MIUI 自带 vendor .ko 里
+          # 烘焙的 CRC 不同，CONFIG_MODVERSIONS 会拒绝加载它们 -> 卡开机 LOG。
+          # 保留 vermagic 字符串原样，只让 check_version() 恒返回通过。
+          python3 ../ksu/force_modversion_ok.py kernel/module.c
+
           # .scmversion 空文件会让 scripts/setlocalversion 跳过 git-dirty 的 "+"，
           # 否则 kernel.release 会变成 4.14.186-...+，vermagic 与官方模块不一致。
           touch .scmversion
