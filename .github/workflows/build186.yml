@@ -199,14 +199,16 @@ jobs:
           sed -i 's/clock_gettime_return, shift=/clock_gettime_return shift=/g' $V
           grep -n "clock_gettime_return" $V | head -8
 
-          # memcpy 符号绑定：4.14 的 memcpy.S 先 ".weak memcpy" 再 ENTRY(memcpy)
-          # 输出 ".globl memcpy"。GNU as 容忍 weak->global，clang 内置汇编器
-          # 报 "memcpy changed binding to STB_GLOBAL"，#18 就死在这里。
-          # 直接删掉 .weak 行，保留 ENTRY 提供的全局定义即可。
-          M=arch/arm64/lib/memcpy.S
-          echo "--- memcpy weak 声明: $(grep -c '^\.weak[[:space:]]*memcpy' $M || echo 0) ---"
-          sed -i '/^\.weak[[:space:]]*memcpy$/d' $M
-          echo "--- 修正后: $(grep -n -E 'weak memcpy|ENTRY\(memcpy\)' $M | tr '\n' ' ') ---"
+          # 符号绑定：4.14 的 memcpy/memmove/memset.S 先 ".weak xxx" 再
+          # ENTRY(xxx) 输出 ".globl xxx"。GNU as 容忍 weak->global，clang 内置
+          # 汇编器报 "xxx changed binding to STB_GLOBAL"，#18/#19 都死在 memcpy。
+          # 三个文件同样写法，一起删掉 .weak 行，保留 ENTRY 的全局定义。
+          for SYM in memcpy memmove memset; do
+            M=arch/arm64/lib/$SYM.S
+            echo "--- $SYM weak 声明: $(grep -cE "^[[:space:]]*\.weak[[:space:]]*$SYM" $M || echo 0) ---"
+            sed -i -E "/^[[:space:]]*\.weak[[:space:]]*$SYM[[:space:]]*$/d" $M
+            echo "--- $SYM 修正后: $(grep -n -E "weak $SYM|ENTRY\($SYM\)" $M | tr '\n' ' ') ---"
+          done
 
           # AES 汇编兼容：aes-modes.S:300 写的是 ldr q8, =0x30000000200000001
           # （65 位字面量）。GNU as 会拆成两个 .quad 放进常量池，clang 内置汇编器
