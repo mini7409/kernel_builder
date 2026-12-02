@@ -119,12 +119,34 @@ jobs:
         if: inputs.KSU_MODE == 'kernelsu-next'
         run: |
           cd kernel
-          echo ">>> NOT YET IMPLEMENTED - 先跑 none 验证 ABI 一致性"
-          exit 1
+          # Pin the exact KSU-Next revision used by the known-good 4.14-ksun branch.
+          mkdir -p KernelSU-Next
+          cd KernelSU-Next
+          git init -q
+          git remote add origin https://github.com/KernelSU-Next/KernelSU-Next
+          git fetch --depth 1 -q origin 77b30272a9495146d848a4b1080e287d299ef329
+          git checkout -q FETCH_HEAD
+          cd ..
+          echo ">>> KSU-Next HEAD: $(git -C KernelSU-Next rev-parse --short HEAD)"
+          python3 ../ksu/integrate_ksun.py /tmp/stock.config
 
       - name: build kernel
         run: |
           cd kernel
+
+          # OSS update 分支的 drivers/Makefile 末尾残留了一行 ">>>>>>> ..."，
+          # make 解析到那里会直接报 missing separator。顺手清掉全树的冲突标记。
+          echo "=== 清理冲突标记 ==="
+          find . -path ./.git -prune -o -type f \
+            \( -name '*.c' -o -name '*.h' -o -name '*.S' -o -name 'Makefile' \
+               -o -name 'Kconfig' -o -name '*.mk' \) -print0 \
+            | xargs -0 -r sed -i -E '/^<<<<<<< |^>>>>>>> /d'
+          echo "残留: $(grep -rlE '^(<<<<<<<|>>>>>>>)' --exclude-dir=.git --include='*.c' --include='*.h' --include='*.S' --include='Makefile' --include='Kconfig' . 2>/dev/null | wc -l) 个文件"
+
+          # .scmversion 空文件会让 scripts/setlocalversion 跳过 git-dirty 的 "+"，
+          # 否则 kernel.release 会变成 4.14.186-...+，vermagic 与官方模块不一致。
+          touch .scmversion
+
           export NJOBS=$(nproc --all)
           export CUR_TOOLCHAIN=AOSP-Clang-14
           # ARCH/SUBARCH 必须导出：toolchain 脚本内部第二次 make 没有写 ARCH，
@@ -176,6 +198,15 @@ jobs:
           echo "--- vdso 待修正行数: $(grep -c 'clock_gettime_return, shift' $V || echo 0) ---"
           sed -i 's/clock_gettime_return, shift=/clock_gettime_return shift=/g' $V
           grep -n "clock_gettime_return" $V | head -8
+
+          # memcpy 符号绑定：4.14 的 memcpy.S 先 ".weak memcpy" 再 ENTRY(memcpy)
+          # 输出 ".globl memcpy"。GNU as 容忍 weak->global，clang 内置汇编器
+          # 报 "memcpy changed binding to STB_GLOBAL"，#18 就死在这里。
+          # 直接删掉 .weak 行，保留 ENTRY 提供的全局定义即可。
+          M=arch/arm64/lib/memcpy.S
+          echo "--- memcpy weak 声明: $(grep -c '^\.weak[[:space:]]*memcpy' $M || echo 0) ---"
+          sed -i '/^\.weak[[:space:]]*memcpy$/d' $M
+          echo "--- 修正后: $(grep -n -E 'weak memcpy|ENTRY\(memcpy\)' $M | tr '\n' ' ') ---"
 
           # AES 汇编兼容：aes-modes.S:300 写的是 ldr q8, =0x30000000200000001
           # （65 位字面量）。GNU as 会拆成两个 .quad 放进常量池，clang 内置汇编器
@@ -247,9 +278,13 @@ jobs:
           echo "=== dtb ==="
           ls -la out/arch/arm64/boot/dts/mediatek/mt6768.dtb 2>/dev/null || echo "(缺失)"
           echo "=== kernel.release ==="
-          cat out/include/config/kernel.release 2>/dev/null || echo "(缺失)"
+          REL=$(cat out/include/config/kernel.release 2>/dev/null || echo "")
+          echo "[$REL]"
+          [ "$REL" = "4.14.186-perf-g9a0f140c29a5" ] && echo ">>> vermagic 版本串 OK" || echo "!!! vermagic 版本串不匹配（末尾 + 或后缀不同）"
+          echo "=== KSU 是否编进 vmlinux ==="
+          (llvm-nm out/vmlinux 2>/dev/null || nm out/vmlinux 2>/dev/null) | grep -m5 "ksu_handle_" || echo "(未找到 KSU 符号)"
           echo "=== .config 生效值 ==="
-          grep -E "^CONFIG_LOCALVERSION" out/.config 2>/dev/null | head -3
+          grep -E "^CONFIG_LOCALVERSION|^CONFIG_KSU" out/.config 2>/dev/null | head -6
           echo "=== out/ 体积与关键文件 ==="
           du -sh out 2>/dev/null || true
           ls -la out/.config out/Module.symvers out/include/config/kernel.release build.log 2>/dev/null || true
