@@ -149,20 +149,7 @@ jobs:
           # 4.14 的 lib/string.c 没有 stpcpy，但 MTK 的 tty/flashlight/configfs
           # 等驱动直接调用它。Clang 不把它内联成 strcpy，链接就报 undefined。
           # 补一个等价实现（返回目标串末尾），保持符号 ABI 与调用方一致。
-          if ! grep -q '^char \*stpcpy(char \*dest' lib/string.c; then
-            cat >> lib/string.c <<'EOF'
-
-/* 4.14 compat: MTK drivers call stpcpy(), which this tree did not implement. */
-char *stpcpy(char *dest, const char *src);
-char *stpcpy(char *dest, const char *src)
-{
-	while ((*dest++ = *src++) != '\0')
-		;
-	return dest - 1;
-}
-EXPORT_SYMBOL(stpcpy);
-EOF
-          fi
+          python3 -c 'p="lib/string.c"; s=open(p).read(); add="\n/* 4.14 compat: MTK drivers call stpcpy(). */\nchar *stpcpy(char *dest, const char *src);\nchar *stpcpy(char *dest, const char *src)\n{\n\twhile ((*dest++ = *src++) != 0)\n\t\t;\n\treturn dest - 1;\n}\nEXPORT_SYMBOL(stpcpy);\n"; assert "char *stpcpy(char *dest, const char *src)" not in s; open(p,"w").write(s+add); print("stpcpy compat added")'
           grep -n -A6 '^char \*stpcpy' lib/string.c
 
           # .scmversion 空文件会让 scripts/setlocalversion 跳过 git-dirty 的 "+"，
